@@ -1,0 +1,34 @@
+# FleetCo (fictional). Same shape as RetailCo, different answers.
+tenant_id: fleetco
+display_name: FleetCo
+description: Delivery events feeding daily operations reporting
+timezone: UTC
+reader_url_env: FLEETCO_READER_URL
+
+evaluate_days: 3
+
+freshness:
+  warning_hours: 14                 # operations needs data sooner than finance
+  critical_hours: 30
+
+metrics:
+  - id: completion_rate
+    label: Delivery completion rate
+    unit: ratio
+    definition: Delivered events divided by dispatched events, by UTC partition day.
+    query: metric_completion_rate
+    baseline: {method: trailing, periods: 14}
+    comparison: absolute            # percentage points, because this is a ratio
+    drop: {warning: 0.06, critical: 0.15}
+    rise: {warning: 0.06, critical: 0.15}
+
+  # A ratio hides volume problems: duplicating every event leaves it unchanged.
+  - id: dispatched_count
+    label: Deliveries dispatched
+    unit: deliveries
+    definition: Count of dispatched events, by UTC partition day.
+    query: metric_dispatched_count
+    baseline: {method: same_weekday, periods: 4}
+    comparison: relative
+    drop: {warning: 0.25, critical: 0.50}
+    rise: {warning: 0.25, critical: 0.50}

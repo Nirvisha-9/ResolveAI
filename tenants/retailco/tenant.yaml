@@ -1,0 +1,24 @@
+# RetailCo (fictional). Everything the engine needs to know about this customer.
+# No Python file mentions RetailCo outside the simulator.
+tenant_id: retailco
+display_name: RetailCo
+description: Ecommerce order transactions feeding daily finance reporting
+timezone: America/New_York          # a "day" is a New York business day
+reader_url_env: RETAILCO_READER_URL # name of the env var, never the value
+
+evaluate_days: 3                    # how many recent complete days to check
+
+freshness:
+  warning_hours: 26                 # nightly load, plus two hours of slack
+  critical_hours: 48
+
+metrics:
+  - id: daily_revenue
+    label: Daily revenue
+    unit: USD
+    definition: Sum of amount for completed orders, by New York business day. Cancelled and refunded orders are excluded.
+    query: metric_daily_revenue
+    baseline: {method: same_weekday, periods: 4}
+    comparison: relative
+    drop: {warning: 0.20, critical: 0.40}
+    rise: {warning: 0.30, critical: 0.60}
