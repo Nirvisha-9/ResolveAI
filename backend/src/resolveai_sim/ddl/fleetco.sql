@@ -45,3 +45,10 @@ CREATE TABLE fleetco.delivery_events (
 );
 CREATE INDEX ON fleetco.delivery_events (partition_day);
 CREATE INDEX ON fleetco.delivery_events (ingested_at);
+
+-- One row per repair that was applied. The primary key makes a repeat impossible.
+CREATE TABLE fleetco.resolveai_repairs (
+    action_id  uuid PRIMARY KEY,
+    repair_no  bigint GENERATED ALWAYS AS IDENTITY,
+    applied_at timestamptz NOT NULL
+);

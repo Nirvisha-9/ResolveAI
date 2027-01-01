@@ -4,7 +4,16 @@ import uuid
 from datetime import date, datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, MetaData, String, UniqueConstraint, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    MetaData,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -149,3 +158,45 @@ class Chunk(Base):
     section: Mapped[str] = mapped_column(String(200))
     text: Mapped[str]
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_SIZE))
+
+
+class Action(Base):
+    __tablename__ = "actions"
+
+    action_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(31))
+    incident_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(Incident.incident_id))
+    investigation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(DiagnosisRecord.investigation_id))
+    type: Mapped[str] = mapped_column(String(40))
+    parameters: Mapped[dict] = mapped_column(JSONB)
+    preview: Mapped[list] = mapped_column(JSONB)
+    parameter_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(20))
+    result: Mapped[str | None] = mapped_column(String(500))
+    proposed_by: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+
+    action_id: Mapped[uuid.UUID] = mapped_column(ForeignKey(Action.action_id), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(31))
+    parameter_hash: Mapped[str] = mapped_column(String(64))
+    reviewer: Mapped[str] = mapped_column(String(100))
+    decision: Mapped[str] = mapped_column(String(10))
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AuditEntry(Base):
+    __tablename__ = "audit_log"
+
+    entry_id: Mapped[int] = mapped_column(Identity(always=True), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(31))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("clock_timestamp()"))
+    actor: Mapped[str] = mapped_column(String(100))
+    event: Mapped[str] = mapped_column(String(40))
+    incident_id: Mapped[uuid.UUID]
+    action_id: Mapped[uuid.UUID | None]
+    detail: Mapped[str | None] = mapped_column(String(500))

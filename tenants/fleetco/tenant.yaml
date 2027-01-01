@@ -4,6 +4,7 @@ display_name: FleetCo
 description: Delivery events feeding daily operations reporting
 timezone: UTC
 reader_url_env: FLEETCO_READER_URL
+repair_url_env: FLEETCO_REPAIR_URL
 
 evaluate_days: 3
 

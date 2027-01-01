@@ -89,9 +89,10 @@ def test_every_route_except_login_requires_a_session(client):
             if path == "/auth/demo-login":
                 continue
             url = path.replace("{incident_id}", "00000000-0000-0000-0000-000000000000")
+            url = url.replace("{action_id}", "00000000-0000-0000-0000-000000000000")
             assert client.request(method, url).status_code == 401, path
             checked += 1
-    assert checked == 6
+    assert checked == 12
 
 
 def test_forged_changed_and_expired_tokens_are_refused(client, sign_in):

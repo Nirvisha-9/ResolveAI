@@ -63,7 +63,8 @@ def load(owner_url: str, dataset: Dataset) -> None:
         threads = [thread for (thread,) in cursor.fetchall()]
         for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
             cursor.execute(f"DELETE FROM agent_state.{table} WHERE thread_id = ANY(%s)", (threads,))  # noqa: S608
-        # Investigations, evidence and diagnoses go with the incident.
+        cursor.execute("DELETE FROM platform.audit_log WHERE tenant_id = %s", (dataset.tenant_id,))
+        # Investigations, evidence, diagnoses and actions go with the incident.
         cursor.execute("DELETE FROM platform.incidents WHERE tenant_id = %s", (dataset.tenant_id,))
         cursor.execute("DELETE FROM platform.alerts WHERE tenant_id = %s", (dataset.tenant_id,))
         cursor.execute("DELETE FROM eval_private.scenario_labels WHERE tenant_id = %s", (dataset.tenant_id,))

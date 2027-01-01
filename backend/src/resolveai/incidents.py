@@ -9,11 +9,14 @@ from sqlalchemy.orm import Session
 from resolveai.detection.service import DetectionResult, store_alerts
 from resolveai.models import Incident, IncidentAlert
 
-# Nothing reaches "resolved" yet. Closing an incident needs a reviewer (Phase 3).
+# "resolved" is only reached after a reviewer approved an action and the checks passed.
 TRANSITIONS = {
     "detected": {"investigating"},
     "investigating": {"diagnosed", "escalated", "detected"},
-    "diagnosed": {"investigating", "detected"},
+    "diagnosed": {"investigating", "detected", "awaiting_approval", "escalated"},
+    "awaiting_approval": {"remediating", "escalated", "detected"},
+    "remediating": {"verifying", "escalated"},
+    "verifying": {"resolved", "escalated"},
     "escalated": {"investigating", "detected"},
 }
 
@@ -98,7 +101,7 @@ def record_detection(session: Session, result: DetectionResult) -> uuid.UUID | N
     if joined:
         # An earlier conclusion did not consider these alerts, so it no longer
         # stands. A running investigation finds out through the version number.
-        if incident.state in ("diagnosed", "escalated"):
+        if incident.state in ("diagnosed", "escalated", "awaiting_approval"):
             incident.state = "detected"
         incident.version += 1
     session.flush()

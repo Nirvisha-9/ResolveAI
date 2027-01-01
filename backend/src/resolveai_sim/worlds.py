@@ -18,6 +18,7 @@ def copy_rows(cursor, target: str, rows) -> None:
 
 class RetailCo:
     tenant_id = "retailco"
+    reporting_table = "orders"
     timezone = "America/New_York"
     renamed_field = ("amount_cents", "total_minor_units")
 
@@ -101,6 +102,7 @@ class RetailCo:
 
 class FleetCo:
     tenant_id = "fleetco"
+    reporting_table = "delivery_events"
     timezone = "UTC"
     renamed_field = ("event_type", "status_code")
 

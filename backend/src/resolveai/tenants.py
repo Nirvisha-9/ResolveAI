@@ -69,6 +69,7 @@ class Tenant(Strict):
     description: str
     timezone: str
     reader_url_env: str
+    repair_url_env: str
     evaluate_days: int = Field(ge=1, le=14)
     freshness: Freshness
     metrics: tuple[Metric, ...] = Field(min_length=1)

@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -16,9 +17,20 @@ from resolveai.agent.checkpoints import AlreadyRunning
 from resolveai.agent.service import IncidentNotFound, investigate
 from resolveai.api.auth import Sessions, User
 from resolveai.db import app_engine, tenant_session
+from resolveai.incidents import IllegalTransition
 from resolveai.llm.base import LLMProvider
 from resolveai.llm.mock import MockProvider
-from resolveai.models import Alert, DiagnosisRecord, Evidence, Incident, IncidentAlert, Investigation
+from resolveai.models import (
+    Action,
+    Alert,
+    AuditEntry,
+    DiagnosisRecord,
+    Evidence,
+    Incident,
+    IncidentAlert,
+    Investigation,
+)
+from resolveai.remediation import service as remediation
 from resolveai.tenants import load_tenant
 from resolveai.tools import EvidenceRecord
 
@@ -41,6 +53,7 @@ class MeOut(BaseModel):
     username: str
     display_name: str
     tenant_id: str
+    role: str
     tenant_name: str
 
 
@@ -79,6 +92,32 @@ class IncidentDetail(IncidentOut):
     diagnosis: DiagnosisOut | None  # the latest one; older ones stay stored
 
 
+class ActionOut(Out):
+    action_id: uuid.UUID
+    incident_id: uuid.UUID
+    type: str
+    parameters: dict[str, Any]
+    preview: list[dict[str, Any]]  # per day: reconciliation before and after, rows deleted and inserted
+    parameter_hash: str
+    status: str
+    result: str | None
+    proposed_by: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class ApproveIn(BaseModel):
+    parameter_hash: str = Field(max_length=64, description="Copied from the action that was reviewed.")
+
+
+class AuditOut(Out):
+    at: datetime
+    actor: str
+    event: str
+    action_id: uuid.UUID | None
+    detail: str | None
+
+
 bearer = HTTPBearer(auto_error=False)
 
 
@@ -94,6 +133,15 @@ def current_user(
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
+
+
+def reviewer(user: CurrentUser) -> User:
+    if user.role != "reviewer":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a reviewer can decide on an action.")
+    return user
+
+
+Reviewer = Annotated[User, Depends(reviewer)]
 
 
 def database(request: Request, user: CurrentUser) -> Iterator[Session]:
@@ -136,6 +184,15 @@ def incident_detail(session: Session, user: User, incident_id: uuid.UUID) -> Inc
     )
 
 
+def read_action(session: Session, user: User, action_id: uuid.UUID) -> ActionOut:
+    action = session.scalar(
+        select(Action).where(Action.action_id == action_id, Action.tenant_id == user.tenant_id)
+    )
+    if action is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Action not found.")
+    return ActionOut.model_validate(action)
+
+
 def create_app(provider: LLMProvider | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -145,6 +202,25 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
         app.state.engine.dispose()
 
     app = FastAPI(title="ResolveAI", lifespan=lifespan)
+
+    @app.exception_handler(remediation.NotFound)
+    def not_found(_request: Request, _error: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "Not found."}, status.HTTP_404_NOT_FOUND)
+
+    @app.exception_handler(remediation.Conflict)
+    def conflict(_request: Request, error: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status.HTTP_409_CONFLICT)
+
+    @app.exception_handler(AlreadyRunning)
+    def busy(_request: Request, _error: Exception) -> JSONResponse:
+        return JSONResponse({"detail": "Work on this incident is in progress."}, status.HTTP_409_CONFLICT)
+
+    @app.exception_handler(IllegalTransition)
+    def wrong_state(_request: Request, _error: Exception) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "The incident's current state does not allow this."}, status.HTTP_409_CONFLICT
+        )
+
     model = provider or MockProvider()
 
     @app.post("/auth/demo-login")
@@ -190,10 +266,6 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
             investigate(engine, load_tenant(user.tenant_id), incident_id, model)
         except IncidentNotFound:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Incident not found.") from None
-        except AlreadyRunning:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "This incident is already being investigated."
-            ) from None
         with tenant_session(engine, user.tenant_id) as session:
             return incident_detail(session, user, incident_id)
 
@@ -212,5 +284,49 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
             select(Evidence).where(Evidence.investigation_id == latest).order_by(Evidence.seq)
         )
         return [EvidenceRecord.model_validate(row) for row in rows]
+
+    @app.post("/incidents/{incident_id}/actions", status_code=status.HTTP_201_CREATED)
+    def propose_action(incident_id: uuid.UUID, user: CurrentUser, request: Request) -> ActionOut:
+        """Takes no parameters: the action follows from the reviewed diagnosis."""
+        engine = request.app.state.engine
+        action_id = remediation.propose(engine, load_tenant(user.tenant_id), incident_id, user.username)
+        with tenant_session(engine, user.tenant_id) as session:
+            return read_action(session, user, action_id)
+
+    @app.get("/incidents/{incident_id}/actions")
+    def actions(incident_id: uuid.UUID, user: CurrentUser, session: Database) -> list[ActionOut]:
+        find_incident(session, user, incident_id)
+        rows = session.scalars(
+            select(Action).where(Action.incident_id == incident_id).order_by(Action.created_at.desc())
+        )
+        return [ActionOut.model_validate(row) for row in rows]
+
+    @app.get("/actions/{action_id}")
+    def action(action_id: uuid.UUID, user: CurrentUser, session: Database) -> ActionOut:
+        return read_action(session, user, action_id)
+
+    @app.post("/actions/{action_id}/approve")
+    def approve_action(action_id: uuid.UUID, body: ApproveIn, user: Reviewer, request: Request) -> ActionOut:
+        """Repairs and verifies before answering. Repeating the request never repairs twice."""
+        engine = request.app.state.engine
+        tenant = load_tenant(user.tenant_id)
+        remediation.approve(engine, tenant, action_id, user.username, body.parameter_hash)
+        with tenant_session(engine, user.tenant_id) as session:
+            return read_action(session, user, action_id)
+
+    @app.post("/actions/{action_id}/reject")
+    def reject_action(action_id: uuid.UUID, user: Reviewer, request: Request) -> ActionOut:
+        engine = request.app.state.engine
+        remediation.reject(engine, load_tenant(user.tenant_id), action_id, user.username)
+        with tenant_session(engine, user.tenant_id) as session:
+            return read_action(session, user, action_id)
+
+    @app.get("/incidents/{incident_id}/audit")
+    def audit(incident_id: uuid.UUID, user: CurrentUser, session: Database) -> list[AuditOut]:
+        find_incident(session, user, incident_id)
+        rows = session.scalars(
+            select(AuditEntry).where(AuditEntry.incident_id == incident_id).order_by(AuditEntry.entry_id)
+        )
+        return [AuditOut.model_validate(row) for row in rows]
 
     return app

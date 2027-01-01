@@ -46,3 +46,10 @@ CREATE TABLE retailco.orders (
 );
 CREATE INDEX ON retailco.orders (order_ts);
 CREATE INDEX ON retailco.orders (loaded_at);
+
+-- One row per repair that was applied. The primary key makes a repeat impossible.
+CREATE TABLE retailco.resolveai_repairs (
+    action_id  uuid PRIMARY KEY,
+    repair_no  bigint GENERATED ALWAYS AS IDENTITY,
+    applied_at timestamptz NOT NULL
+);

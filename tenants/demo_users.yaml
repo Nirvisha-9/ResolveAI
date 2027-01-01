@@ -1,5 +1,7 @@
 # Fictional users for the local demonstration. Everyone signs in with the
 # password in DEMO_LOGIN_PASSWORD. The tenant here decides what they can see.
 users:
-  - {username: dana.retail, display_name: Dana, tenant_id: retailco}
-  - {username: farid.fleet, display_name: Farid, tenant_id: fleetco}
+  - {username: dana.retail, display_name: Dana, tenant_id: retailco, role: analyst}
+  - {username: rosa.retail, display_name: Rosa, tenant_id: retailco, role: reviewer}
+  - {username: farid.fleet, display_name: Farid, tenant_id: fleetco, role: analyst}
+  - {username: femi.fleet, display_name: Femi, tenant_id: fleetco, role: reviewer}

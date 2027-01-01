@@ -73,6 +73,7 @@ class World(Protocol):
     """What each simulated customer has to provide."""
 
     tenant_id: str
+    reporting_table: str  # the only customer table a repair may change
     timezone: str
     renamed_field: tuple[str, str]  # (name the loader expects, name the source starts sending)
 

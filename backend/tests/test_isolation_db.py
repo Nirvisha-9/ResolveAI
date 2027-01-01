@@ -23,6 +23,11 @@ DENIED = [
     ("DATABASE_URL", "DELETE FROM platform.alerts"),
     ("RETAILCO_READER_URL", "DELETE FROM retailco.orders"),
     ("RETAILCO_READER_URL", "CREATE TABLE retailco.x (id int)"),
+    ("RETAILCO_REPAIR_URL", "DELETE FROM retailco.orders_landing"),
+    ("RETAILCO_REPAIR_URL", "UPDATE retailco.orders SET amount_cents = 0"),
+    ("RETAILCO_REPAIR_URL", "DELETE FROM retailco.resolveai_repairs"),
+    ("RETAILCO_REPAIR_URL", "SELECT * FROM fleetco.delivery_events"),
+    ("RETAILCO_REPAIR_URL", "SELECT * FROM platform.actions"),
 ]
 
 

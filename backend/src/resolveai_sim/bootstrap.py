@@ -20,6 +20,8 @@ ROLES = {
     "resolveai_eval": "EVAL_DATABASE_URL",
     "retailco_reader": "RETAILCO_READER_URL",
     "fleetco_reader": "FLEETCO_READER_URL",
+    "retailco_repair": "RETAILCO_REPAIR_URL",
+    "fleetco_repair": "FLEETCO_REPAIR_URL",
 }
 
 
@@ -49,6 +51,15 @@ def create_tenant_schema(cursor, tenant_id: str) -> None:
     schema, reader = sql.Identifier(tenant_id), sql.Identifier(f"{tenant_id}_reader")
     cursor.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, reader))
     cursor.execute(sql.SQL("GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}").format(schema, reader))
+    repair = sql.Identifier(f"{tenant_id}_repair")
+    reporting = sql.Identifier(WORLDS[tenant_id].reporting_table)
+    for grant in (
+        "GRANT USAGE ON SCHEMA {schema} TO {repair}",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {repair}",
+        "GRANT INSERT, DELETE ON {schema}.{reporting} TO {repair}",
+        "GRANT INSERT ON {schema}.resolveai_repairs TO {repair}",
+    ):
+        cursor.execute(sql.SQL(grant).format(schema=schema, repair=repair, reporting=reporting))
 
 
 def setup() -> None:

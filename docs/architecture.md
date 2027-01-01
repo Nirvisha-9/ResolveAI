@@ -1,6 +1,6 @@
 # Architecture
 
-Items marked **(P3)** to **(P6)** are planned for that phase and do not exist yet.
+Items marked **(P4)** to **(P6)** are planned for that phase and do not exist yet.
 
 ## Overview
 
@@ -8,7 +8,7 @@ Items marked **(P3)** to **(P6)** are planned for that phase and do not exist ye
 flowchart TB
     UI["React dashboard (P4)"] --> API["FastAPI: identity and tenant checks"]
     API --> WF["Agent workflow, LangGraph"]
-    API --> REP["Repair service: preview, approve, run, verify (P3)"]
+    API --> REP["Repair service: preview, approve, run, verify"]
     DET["Detection: freshness, metric and quality rules"] --> PLAT[("platform schema")]
     DET --> CON["Tenant connector: approved SQL only"]
     WF --> LLM["LLM provider: mock only so far"]
@@ -17,6 +17,9 @@ flowchart TB
     WF --> PLAT
     WF --> CP[("agent_state schema: saved progress")]
     REP --> PLAT
+    REP --> RCON["Repair connector: approved SQL, one table"]
+    RCON --> R
+    RCON --> F
     CON --> R[("retailco schema")]
     CON --> F[("fleetco schema")]
     SIM["Simulator, owner login"] --> R
@@ -30,6 +33,7 @@ One Python application, one database, several database logins. The login decides
 | Login | Can access |
 |---|---|
 | `retailco_reader`, `fleetco_reader` | `SELECT` on that customer's schema only |
+| `retailco_repair`, `fleetco_repair` | `SELECT` on that customer's schema, `INSERT` and `DELETE` on its one reporting table, `INSERT` on its repair marker table. It cannot change what the source sent |
 | `resolveai_app` | `platform` tables, limited to the tenant named in the transaction, and `agent_state`. No direct access to customer schemas or the answer key. It cannot change or delete evidence and diagnoses |
 | `resolveai_eval` | `SELECT` on the answer key |
 | `resolveai_owner` | Everything. Used by migrations and the simulator only |
@@ -57,8 +61,6 @@ open -> plan -> act -> plan ... -> diagnose -> review -> save
 **New alerts during a run.** The incident's version number changes, so the finished run cannot mark the incident as diagnosed. Its result is kept, and the incident returns to `detected`.
 
 ## Incident sequence
-
-Everything after the diagnosis is planned for P3.
 
 ```mermaid
 sequenceDiagram
@@ -89,23 +91,25 @@ sequenceDiagram
 ```text
 tenants/<id>/tenant.yaml      metric definitions, thresholds, timezone
 tenants/<id>/queries/*.sql    approved queries, mapped to shared column names
+tenants/<id>/repairs/*.sql    approved write statements
 tenants/<id>/runbooks/*.md    searchable guides; one per customer is outdated on purpose
 tenants/demo_users.yaml       demo logins and the customer each belongs to
 backend/src/resolveai/        the engine; no customer names appear here
-    connectors/               contracts and the read-only query runner
+    connectors/               contracts, the read-only query runner, the repair runner
     detection/                rules (pure), quality facts, storage
     incidents.py              grouping alerts, state changes, version check
     tools.py                  typed tools and evidence records
     retrieval.py              runbook indexing and search
     llm/                      provider interface and the mock
     agent/                    workflow, diagnosis review, saved progress
+    remediation/              propose, approve, repair, verify
     api/                      routes and signed sessions
 backend/src/resolveai_sim/    simulated customers, faults, answer key
 backend/migrations/           platform schema only
 backend/tests/
 docs/
 
-Added later: remediation (P3), frontend/ (P4), evaluation/ (P5)
+Added later: frontend/ (P4), evaluation/ (P5)
 ```
 
 ## Data model
@@ -121,9 +125,9 @@ Added later: remediation (P3), frontend/ (P4), evaluation/ (P5)
 | `diagnoses` | built | outcome, causes, facts, hypotheses, uncertainty, escalation reasons. Insert only |
 | `diagnosis_citations` | built | diagnosis, evidence ID. A foreign key refuses evidence that does not exist |
 | `documents`, `chunks` | built | tenant, path, section, text, embedding (512 numbers) |
-| `actions` | P3 | type, parameters, parameter hash, preview, status, idempotency key |
-| `approvals` | P3 | action ID, parameter hash, reviewer, decision, expiry |
-| `audit_log` | P3 | who, what, when, correlation ID; insert only |
+| `actions` | built | type, parameters, preview, hash of all three, status, expiry. Only status and result can be updated |
+| `approvals` | built | action ID (the key, so one decision each), parameter hash, reviewer, decision. Insert only |
+| `audit_log` | built | who, what, when, incident, action. Insert only. Covers repairs, not investigations |
 
 ## Tool contracts
 
@@ -148,12 +152,13 @@ Built
 POST /auth/demo-login                      GET  /me
 GET  /alerts                               GET  /incidents
 GET  /incidents/{id}                       POST /incidents/{id}/investigate
-GET  /incidents/{id}/evidence
+GET  /incidents/{id}/evidence              GET  /incidents/{id}/audit
+GET  /incidents/{id}/actions               POST /incidents/{id}/actions
+GET  /actions/{id}                         POST /actions/{id}/approve  (reviewer)
+                                           POST /actions/{id}/reject   (reviewer)
 
-Planned (P3 to P5)
+Planned (P4 and P5)
 GET  /metrics/{metric_id}/history          POST /detection-runs
-POST /incidents/{id}/actions               GET  /actions/{id}/preview
-POST /actions/{id}/approve                 POST /actions/{id}/reject
 GET  /incidents/{id}/report                GET  /evaluations/latest
 ```
 
@@ -161,7 +166,7 @@ There is no tenant in any path. It is read from the session, so changing a URL c
 
 ## Incident states
 
-Built: `detected`, `investigating`, `diagnosed` and `escalated`. A new alert moves a diagnosed or escalated incident back to `detected`. The rest is P3.
+A new alert moves a diagnosed, escalated or waiting incident back to `detected`, which also withdraws the waiting action.
 
 ```mermaid
 stateDiagram-v2
@@ -172,16 +177,32 @@ stateDiagram-v2
     investigating --> detected: alerts joined during the run
     diagnosed --> detected: new alert
     escalated --> detected: new alert
-    diagnosed --> awaiting_approval: repair exists
-    diagnosed --> resolved: genuine business change, reviewer confirms
+    diagnosed --> awaiting_approval: repair, or business change to confirm
     diagnosed --> escalated: no safe repair
     awaiting_approval --> remediating: approved
     awaiting_approval --> escalated: rejected or expired
+    awaiting_approval --> detected: new alert
     remediating --> verifying
-    remediating --> escalated: repair error
+    remediating --> escalated: repair rolled back
     verifying --> resolved
     verifying --> escalated: checks still fail
 ```
+
+## Repairs
+
+| Risk | What prevents it |
+|---|---|
+| The model triggers a write | It has no tool for it. Code derives the action from the reviewed diagnosis |
+| Approving something other than what was shown | The approval carries a hash of the parameters and the preview. The hash is computed again before the repair |
+| One person does everything | Only a reviewer can approve, and never their own proposal |
+| The data changed since the preview | The repair compares the state before it starts with the preview, and rolls back if they differ |
+| Repairing twice | The action ID is a primary key in the customer's database, written in the repair's own transaction |
+| A crash between repair and bookkeeping | Approving again finds the action ID, skips the repair and continues with verification |
+| The repair does not help | It rolls back if the data does not match the source, and escalates if any alert check still fails |
+
+`load_not_started`, `load_failed`, `loaded_rows_missing` and `duplicate_load` are repaired by loading the day again from landing. `missing_required_values` is not, because landing holds the renamed field. `business_change` needs no repair, so the reviewer confirms it.
+
+After an incident is resolved, its cleared alerts get a new fingerprint. If the problem returns, it raises a new alert and a new incident. A confirmed business change keeps its fingerprint and stays quiet.
 
 ## Tradeoffs
 
@@ -196,7 +217,8 @@ stateDiagram-v2
 | Code checks each cause against stored data | Trust a cited diagnosis, or ask a second model | A model that was fooled cannot save a false cause | Only known causes can be confirmed, so new kinds always go to a person |
 | Hashed word vectors | An embedding model | Offline, free and repeatable | Misses synonyms |
 | No vector index | HNSW | A few dozen chunks are searched exactly and fast | Needs an index once there are many thousands |
-| Modular monolith | Microservices | One deployment and one transaction for approval plus repair | Modules cannot scale separately |
+| Separate logins for records and repairs | One login and one transaction | A bug in the application login cannot write customer data | Two transactions, joined by the action ID marker |
+| Modular monolith | Microservices | One deployment, and plain function calls between modules | Modules cannot scale separately |
 
 ## Phase plan
 
@@ -204,7 +226,7 @@ stateDiagram-v2
 |---|---|
 | 1. Data and alerts (**done**) | Same seed gives same data. Healthy data raises no alerts. Every incident type alerts for both customers. The database refuses cross-customer reads |
 | 2. Agent and retrieval (**done, with a mock model**) | One incident per customer is diagnosed with valid evidence IDs. Tool budget is enforced. Missing evidence leads to escalation. Instructions hidden in a document or log are ignored. State survives a restart |
-| 3. Repairs | A failed load is previewed, approved, repaired and verified. Approving twice repairs once. Changed parameters void an approval. A failed verification rolls back or escalates |
+| 3. Repairs (**done**) | A failed load is previewed, approved, repaired and verified. Approving twice repairs once. Changed parameters void an approval. A failed verification rolls back or escalates |
 | 4. Dashboard | The full flow works in a browser for both customers. An unauthorized user is refused by the backend |
 | 5. Evaluation | At least 30 labeled cases with a held-out set, agent compared with rules, raw results saved |
 | 6. Docs and AWS guide | A clean machine can run it from the README. Nothing paid is created without approval |

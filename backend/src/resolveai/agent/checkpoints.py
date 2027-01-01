@@ -37,11 +37,11 @@ def create_checkpoint_tables(owner_url: str) -> None:
 
 
 @contextmanager
-def exclusive_saver(incident_id: uuid.UUID) -> Iterator[PostgresSaver]:
-    """A checkpointer that also guarantees one worker per incident.
+def incident_lock(incident_id: uuid.UUID) -> Iterator[psycopg.Connection]:
+    """One worker per incident, for investigations and repairs alike.
 
     The advisory lock belongs to the connection. If the process dies, PostgreSQL
-    releases it, so a crashed investigation can be resumed straight away.
+    releases it, so interrupted work can be resumed straight away.
     """
     url = make_url(settings.require_env("DATABASE_URL")).set(drivername="postgresql")
     with _connect(url.render_as_string(hide_password=False)) as conn:
@@ -50,4 +50,10 @@ def exclusive_saver(incident_id: uuid.UUID) -> Iterator[PostgresSaver]:
         ).fetchone()
         if not row["locked"]:
             raise AlreadyRunning(str(incident_id))
+        yield conn
+
+
+@contextmanager
+def exclusive_saver(incident_id: uuid.UUID) -> Iterator[PostgresSaver]:
+    with incident_lock(incident_id) as conn:
         yield PostgresSaver(conn)

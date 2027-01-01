@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import time
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict
@@ -28,6 +29,7 @@ class User(BaseModel):
     username: str
     display_name: str
     tenant_id: str
+    role: Literal["analyst", "reviewer"]  # only a reviewer may approve or reject
 
 
 class Sessions:

@@ -5,6 +5,7 @@ display_name: RetailCo
 description: Ecommerce order transactions feeding daily finance reporting
 timezone: America/New_York          # a "day" is a New York business day
 reader_url_env: RETAILCO_READER_URL # name of the env var, never the value
+repair_url_env: RETAILCO_REPAIR_URL
 
 evaluate_days: 3                    # how many recent complete days to check
 
