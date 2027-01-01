@@ -28,8 +28,7 @@ AS_OF = datetime(2026, 6, 30, 12, tzinfo=UTC)
 URL_VARS = ("OWNER_DATABASE_URL", *bootstrap.ROLES.values())
 
 
-@pytest.fixture(scope="session")
-def database():
+def create_test_database():
     owner = make_url(settings.require_env("OWNER_DATABASE_URL"))
     with psycopg.connect(bootstrap.plain_url(str_url(owner)), autocommit=True) as conn:
         # Roles and templates are shared by the whole server, so parallel runs set up one at a time.
@@ -40,6 +39,11 @@ def database():
         for variable in URL_VARS:
             os.environ[variable] = str_url(make_url(settings.require_env(variable)).set(database=TEST_DB))
         bootstrap.setup()
+
+
+@pytest.fixture(scope="session")
+def database():
+    create_test_database()
 
 
 def str_url(url) -> str:

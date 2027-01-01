@@ -4,11 +4,13 @@ An agent that investigates data incidents, backs its diagnosis with evidence, an
 
 This is a demonstration on synthetic data. It has no real customers and is not deployed anywhere.
 
-**Status: Phase 3 of 6.** Working today: seeded data, incident injection, alerts grouped into incidents, a bounded investigation workflow, runbook search, approved and verified repairs, and an HTTP API with demo logins. Not built yet: a real language model, the dashboard, and the evaluation. The workflow runs on a mock model, which is a set of fixed rules behind the interface a real model would use. See the [phase plan](docs/architecture.md#phase-plan).
+**Status: Phase 4 of 6.** Working today: seeded data, incident injection, alerts grouped into incidents, a bounded investigation workflow, runbook search, approved and verified repairs, an HTTP API with demo logins, and a web dashboard. Not built yet: a real language model and the evaluation. The workflow runs on a mock model, which is a set of fixed rules behind the interface a real model would use. See the [phase plan](docs/architecture.md#phase-plan).
+
+![The dashboard after a failed load: the chart, the diagnosis and the proposed repair](docs/dashboard.png)
 
 ## Run it
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and make.
+You need Docker, [uv](https://docs.astral.sh/uv/), make, and Node.js 22.13 or newer for the dashboard.
 
 ```bash
 cp .env.example .env
@@ -27,18 +29,25 @@ uv run resolveai detect      --tenant retailco    # the symptoms, as one inciden
 uv run resolveai investigate --tenant retailco    # the diagnosis and its evidence
 ```
 
-`make api` serves the same flow at http://127.0.0.1:8000/docs. Everyone's password is the value of `DEMO_LOGIN_PASSWORD`.
+For the same flow in the browser:
+
+```bash
+make ui      # builds the dashboard; repeat after changing it
+make api     # http://127.0.0.1:8000
+```
+
+Everyone's password is the value of `DEMO_LOGIN_PASSWORD`.
 
 | | Analyst: investigates and proposes | Reviewer: approves or rejects |
 |---|---|---|
 | RetailCo | `dana.retail` | `rosa.retail` |
 | FleetCo | `farid.fleet` | `femi.fleet` |
 
-To repair an incident, the analyst calls `POST /incidents/{id}/investigate` and `POST /incidents/{id}/actions`. The reviewer reads the preview and sends its `parameter_hash` to `POST /actions/{id}/approve`.
+Sign in as the analyst, run the checks, investigate and propose. Then sign in as the reviewer to approve. The API can also be used directly at http://127.0.0.1:8000/docs.
 
 Scenarios: `healthy`, `stale_data`, `failed_job`, `duplicate_rows`, `schema_mismatch`, `missing_partition`, `business_change`. Options: `--seed`, `--as-of`, `--severity`. The same options always produce the same data.
 
-`make test` runs the 226 tests in a separate `resolveai_test` database.
+`make test` runs the 231 backend tests in a separate `resolveai_test` database. `make e2e` runs 10 component tests and 3 browser tests. The browser tests need Google Chrome and use their own database.
 
 ## The idea behind Phase 1
 
@@ -84,6 +93,8 @@ The data-quality check raised a warning for all 128 of these datasets, which is 
 
 ## Limitations
 
+- The dashboard does not update by itself. It reloads after each action, and someone else's change appears after the next one.
+- The session token is kept in the browser tab's storage, where a script injected into the page could read it. A content security policy blocks scripts from other sites, and all data is inserted as text.
 - The simulator and the rules were written together, so these numbers say nothing about real customer data.
 - The mock model is not a language model. No real provider has been connected or tested.
 - The review checks causes against stored data. It does not check that the wording of a fact matches the evidence it cites.

@@ -1,6 +1,7 @@
 """Environment access. Connection strings come from the environment only."""
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,6 +21,17 @@ def require_env(name: str) -> str:
     if not value:
         raise MissingSetting(f"{name} is not set. Copy .env.example to .env or export it.")
     return value
+
+
+def current_time() -> datetime:
+    """The point in time the API works at. The demo data ends on a fixed date, so it can be pinned."""
+    pinned = os.environ.get("DEMO_AS_OF")
+    if not pinned:
+        return datetime.now(UTC)
+    moment = datetime.fromisoformat(pinned)
+    if moment.tzinfo is None:
+        raise MissingSetting("DEMO_AS_OF needs a UTC offset, such as 2026-06-30T12:00:00+00:00")
+    return moment
 
 
 def tenants_dir() -> Path:

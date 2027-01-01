@@ -1,12 +1,12 @@
 # Architecture
 
-Items marked **(P4)** to **(P6)** are planned for that phase and do not exist yet.
+Items marked **(P5)** or **(P6)** are planned for that phase and do not exist yet.
 
 ## Overview
 
 ```mermaid
 flowchart TB
-    UI["React dashboard (P4)"] --> API["FastAPI: identity and tenant checks"]
+    UI["React dashboard"] --> API["FastAPI: identity and tenant checks"]
     API --> WF["Agent workflow, LangGraph"]
     API --> REP["Repair service: preview, approve, run, verify"]
     DET["Detection: freshness, metric and quality rules"] --> PLAT[("platform schema")]
@@ -109,7 +109,9 @@ backend/migrations/           platform schema only
 backend/tests/
 docs/
 
-Added later: frontend/ (P4), evaluation/ (P5)
+frontend/                     React dashboard, built to static files that the API serves
+
+Added later: evaluation/ (P5)
 ```
 
 ## Data model
@@ -156,9 +158,10 @@ GET  /incidents/{id}/evidence              GET  /incidents/{id}/audit
 GET  /incidents/{id}/actions               POST /incidents/{id}/actions
 GET  /actions/{id}                         POST /actions/{id}/approve  (reviewer)
                                            POST /actions/{id}/reject   (reviewer)
+GET  /metrics                              GET  /metrics/{id}/history
+POST /detection-runs
 
-Planned (P4 and P5)
-GET  /metrics/{metric_id}/history          POST /detection-runs
+Planned (P5)
 GET  /incidents/{id}/report                GET  /evaluations/latest
 ```
 
@@ -187,6 +190,14 @@ stateDiagram-v2
     verifying --> resolved
     verifying --> escalated: checks still fail
 ```
+
+## Dashboard
+
+The browser holds no rules. It shows what the API returns, and hides buttons that the API would refuse anyway. A browser test signs in as an analyst, sends the approval request directly, and gets 403.
+
+Approving sends the `parameter_hash` of the action on screen. If the action has changed since the page loaded, the API refuses.
+
+`DEMO_AS_OF` fixes the API's "now" to the last day of the demo data. Without it, the API uses the real time.
 
 ## Repairs
 
@@ -218,6 +229,7 @@ After an incident is resolved, its cleared alerts get a new fingerprint. If the 
 | Hashed word vectors | An embedding model | Offline, free and repeatable | Misses synonyms |
 | No vector index | HNSW | A few dozen chunks are searched exactly and fast | Needs an index once there are many thousands |
 | Separate logins for records and repairs | One login and one transaction | A bug in the application login cannot write customer data | Two transactions, joined by the action ID marker |
+| The API serves the built dashboard | A separate web server | One address, so no cross-origin rules and no second process | A dashboard change needs a new release of the API |
 | Modular monolith | Microservices | One deployment, and plain function calls between modules | Modules cannot scale separately |
 
 ## Phase plan
@@ -227,7 +239,7 @@ After an incident is resolved, its cleared alerts get a new fingerprint. If the 
 | 1. Data and alerts (**done**) | Same seed gives same data. Healthy data raises no alerts. Every incident type alerts for both customers. The database refuses cross-customer reads |
 | 2. Agent and retrieval (**done, with a mock model**) | One incident per customer is diagnosed with valid evidence IDs. Tool budget is enforced. Missing evidence leads to escalation. Instructions hidden in a document or log are ignored. State survives a restart |
 | 3. Repairs (**done**) | A failed load is previewed, approved, repaired and verified. Approving twice repairs once. Changed parameters void an approval. A failed verification rolls back or escalates |
-| 4. Dashboard | The full flow works in a browser for both customers. An unauthorized user is refused by the backend |
+| 4. Dashboard (**done**) | The full flow works in a browser for both customers. An unauthorized user is refused by the backend |
 | 5. Evaluation | At least 30 labeled cases with a held-out set, agent compared with rules, raw results saved |
 | 6. Docs and AWS guide | A clean machine can run it from the README. Nothing paid is created without approval |
 

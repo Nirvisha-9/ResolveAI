@@ -6,6 +6,7 @@ import os
 import time
 
 import pytest
+from conftest import AS_OF
 from fastapi.testclient import TestClient
 
 from resolveai.agent.checkpoints import exclusive_saver
@@ -89,10 +90,11 @@ def test_every_route_except_login_requires_a_session(client):
             if path == "/auth/demo-login":
                 continue
             url = path.replace("{incident_id}", "00000000-0000-0000-0000-000000000000")
+            url = url.replace("{metric_id}", "x")
             url = url.replace("{action_id}", "00000000-0000-0000-0000-000000000000")
             assert client.request(method, url).status_code == 401, path
             checked += 1
-    assert checked == 12
+    assert checked == 15
 
 
 def test_forged_changed_and_expired_tokens_are_refused(client, sign_in):
@@ -125,3 +127,37 @@ def test_second_request_while_running_gets_a_conflict(client, sign_in, load_scen
     with exclusive_saver(incident_id):
         response = client.post(f"/incidents/{incident_id}/investigate", headers=sign_in("retailco"))
     assert response.status_code == 409
+
+
+@pytest.mark.parametrize("tenant_id", USERS)
+def test_metric_history_shows_gaps_and_what_was_expected(
+    client, sign_in, load_scenario, monkeypatch, tenant_id
+):
+    monkeypatch.setenv("DEMO_AS_OF", AS_OF.isoformat())
+    load_scenario(tenant_id, Scenario.failed_job)
+    me = sign_in(tenant_id)
+    for metric in client.get("/metrics", headers=me).json():
+        days = client.get(f"/metrics/{metric['id']}/history?days=14", headers=me).json()
+        assert len(days) == 14 and days[-1]["day"] == "2026-06-29"
+        assert days[-1]["value"] in (None, 0) and days[-1]["expected"] > 0
+        assert all(d["value"] and d["expected"] for d in days[:-1])
+
+
+def test_a_metric_of_another_customer_is_unknown(client, sign_in):
+    assert client.get("/metrics/completion_rate/history", headers=sign_in("retailco")).status_code == 404
+
+
+def test_detection_from_the_api_opens_an_incident_for_that_customer_only(
+    client, sign_in, load_scenario, monkeypatch
+):
+    monkeypatch.setenv("DEMO_AS_OF", AS_OF.isoformat())
+    load_scenario("retailco", Scenario.failed_job)
+    load_scenario("fleetco", Scenario.healthy)
+    found = client.post("/detection-runs", headers=sign_in("retailco")).json()
+    assert found["alerts"] == 3 and found["incident_id"]
+    assert client.post("/detection-runs", headers=sign_in("fleetco")).json()["incident_id"] is None
+
+
+def test_pages_forbid_scripts_from_elsewhere(client):
+    response = client.get("/incidents")
+    assert response.headers["content-security-policy"].startswith("default-src 'self'")

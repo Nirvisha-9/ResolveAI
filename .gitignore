@@ -6,4 +6,7 @@ __pycache__/
 .ruff_cache/
 dist/
 node_modules/
+*.tsbuildinfo
 .DS_Store
+test-results/
+playwright-report/

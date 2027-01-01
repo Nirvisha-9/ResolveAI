@@ -3,21 +3,26 @@
 import uuid
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from resolveai import settings
 from resolveai.agent.checkpoints import AlreadyRunning
 from resolveai.agent.service import IncidentNotFound, investigate
 from resolveai.api.auth import Sessions, User
+from resolveai.connectors.postgres import TenantConnector
 from resolveai.db import app_engine, tenant_session
-from resolveai.incidents import IllegalTransition
+from resolveai.detection.rules import expected_value
+from resolveai.detection.service import detect
+from resolveai.incidents import IllegalTransition, record_detection
 from resolveai.llm.base import LLMProvider
 from resolveai.llm.mock import MockProvider
 from resolveai.models import (
@@ -117,6 +122,28 @@ class AuditOut(Out):
     action_id: uuid.UUID | None
     detail: str | None
 
+
+class MetricOut(Out):
+    id: str
+    label: str
+    unit: str
+    definition: str
+
+
+class MetricDay(BaseModel):
+    day: date
+    value: float | None  # None: no data, which is different from zero
+    expected: float | None  # None: too little history to say
+
+
+class DetectionOut(BaseModel):
+    as_of: datetime
+    alerts: int
+    skipped: list[str]
+    incident_id: uuid.UUID | None
+
+
+WEB_ROOT = settings.REPO_ROOT / "frontend" / "dist"
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -244,6 +271,40 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
         )
         return [AlertOut.model_validate(row) for row in rows]
 
+    @app.get("/metrics")
+    def metrics(user: CurrentUser) -> list[MetricOut]:
+        return [MetricOut.model_validate(m) for m in load_tenant(user.tenant_id).metrics]
+
+    @app.get("/metrics/{metric_id}/history")
+    def metric_history(
+        metric_id: str, user: CurrentUser, days: Annotated[int, Query(ge=7, le=56)] = 28
+    ) -> list[MetricDay]:
+        """Each day's value beside the value the alert rules expected for it."""
+        tenant = load_tenant(user.tenant_id)
+        metric = next((m for m in tenant.metrics if m.id == metric_id), None)
+        if metric is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Metric not found.")
+        last = tenant.last_complete_day(settings.current_time())
+        first = last - timedelta(days=days - 1)
+        with TenantConnector(tenant) as connector:
+            earliest = first - timedelta(days=metric.baseline.lookback_days)
+            history = {p.day: p for p in connector.metric_history(metric, earliest, last)}
+        return [
+            MetricDay(day=day, value=history[day].value, expected=expected_value(metric, history, day))
+            for day in (first + timedelta(days=n) for n in range(days))
+        ]
+
+    @app.post("/detection-runs")
+    def run_detection(user: CurrentUser, request: Request) -> DetectionOut:
+        tenant = load_tenant(user.tenant_id)
+        with TenantConnector(tenant) as connector:
+            result = detect(tenant, connector, settings.current_time())
+        with tenant_session(request.app.state.engine, tenant.tenant_id) as session:
+            incident_id = record_detection(session, result)
+        return DetectionOut(
+            as_of=result.as_of, alerts=len(result.findings), skipped=result.skipped, incident_id=incident_id
+        )
+
     @app.get("/incidents")
     def incidents(user: CurrentUser, session: Database) -> list[IncidentOut]:
         rows = session.scalars(
@@ -328,5 +389,22 @@ def create_app(provider: LLMProvider | None = None) -> FastAPI:
             select(AuditEntry).where(AuditEntry.incident_id == incident_id).order_by(AuditEntry.entry_id)
         )
         return [AuditOut.model_validate(row) for row in rows]
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if not request.url.path.startswith("/docs"):  # the API explorer loads scripts from a CDN
+            response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
+        return response
+
+    # Last, so that it only receives paths no route above has claimed.
+    if WEB_ROOT.is_dir():
+        app.mount("/", StaticFiles(directory=WEB_ROOT, html=True))
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def no_dashboard() -> RedirectResponse:
+            return RedirectResponse("/docs")
 
     return app
