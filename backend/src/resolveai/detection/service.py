@@ -1,6 +1,7 @@
 """Runs every configured check for a tenant and stores the resulting alerts."""
 
 import hashlib
+import uuid
 from datetime import datetime, timedelta
 
 from pydantic import BaseModel
@@ -9,7 +10,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from resolveai.connectors.postgres import TenantConnector
-from resolveai.detection.rules import Finding, check_freshness, check_metric
+from resolveai.detection.quality import inspect_quality
+from resolveai.detection.rules import Finding, check_freshness, check_metric, check_quality
 from resolveai.models import Alert
 from resolveai.tenants import Tenant
 
@@ -38,6 +40,7 @@ def detect(tenant: Tenant, connector: TenantConnector, as_of: datetime) -> Detec
         found, notes = check_metric(metric, connector.metric_history(metric, start, last), days)
         findings += found
         skipped += notes
+    findings += check_quality(inspect_quality(connector, days[0], last, as_of))
     return DetectionResult(tenant_id=tenant.tenant_id, as_of=as_of, findings=findings, skipped=skipped)
 
 
@@ -47,8 +50,9 @@ def fingerprint(tenant_id: str, finding: Finding) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def store_alerts(session: Session, result: DetectionResult) -> int:
+def store_alerts(session: Session, result: DetectionResult) -> list[uuid.UUID]:
     """Upsert, so running detection twice updates an alert instead of adding another."""
+    alert_ids = []
     for finding in result.findings:
         values = finding.model_dump(exclude={"subject"})
         statement = insert(Alert).values(
@@ -58,7 +62,7 @@ def store_alerts(session: Session, result: DetectionResult) -> int:
             last_seen_at=result.as_of,
             **values,
         )
-        session.execute(
+        alert_id = session.scalar(
             statement.on_conflict_do_update(
                 index_elements=[Alert.tenant_id, Alert.fingerprint],
                 set_={
@@ -70,6 +74,7 @@ def store_alerts(session: Session, result: DetectionResult) -> int:
                     "last_seen_at": func.greatest(Alert.last_seen_at, statement.excluded.last_seen_at),
                     "times_seen": Alert.times_seen + 1,
                 },
-            )
+            ).returning(Alert.alert_id)
         )
-    return len(result.findings)
+        alert_ids.append(alert_id)
+    return alert_ids

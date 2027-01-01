@@ -1,7 +1,7 @@
-# Phase 1 needs only the database. The API and frontend join in Phases 2 and 4.
+# Only the database runs in Docker. The API runs on the host with "make api".
 services:
   db:
-    image: pgvector/pgvector:0.8.7-pg16   # PostgreSQL 16 plus the vector extension for Phase 2
+    image: pgvector/pgvector:0.8.7-pg16   # PostgreSQL 16 plus the vector extension
     environment:
       POSTGRES_USER: resolveai_owner
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}

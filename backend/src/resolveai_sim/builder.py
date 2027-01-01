@@ -49,13 +49,22 @@ def build(
 
 
 def load(owner_url: str, dataset: Dataset) -> None:
-    """Replaces one tenant's demo data, its label and its old alerts, in one transaction."""
+    """Replaces one tenant's demo data, its label, and its old alerts and incidents, in one transaction."""
     from resolveai_sim.bootstrap import create_tenant_schema, plain_url
 
     world = WORLDS[dataset.tenant_id]
     with psycopg.connect(plain_url(owner_url)) as conn, conn.cursor() as cursor:
         create_tenant_schema(cursor, dataset.tenant_id)
         world.write(cursor, dataset.days)
+        cursor.execute(
+            "SELECT investigation_id::text FROM platform.investigations WHERE tenant_id = %s",
+            (dataset.tenant_id,),
+        )
+        threads = [thread for (thread,) in cursor.fetchall()]
+        for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+            cursor.execute(f"DELETE FROM agent_state.{table} WHERE thread_id = ANY(%s)", (threads,))  # noqa: S608
+        # Investigations, evidence and diagnoses go with the incident.
+        cursor.execute("DELETE FROM platform.incidents WHERE tenant_id = %s", (dataset.tenant_id,))
         cursor.execute("DELETE FROM platform.alerts WHERE tenant_id = %s", (dataset.tenant_id,))
         cursor.execute("DELETE FROM eval_private.scenario_labels WHERE tenant_id = %s", (dataset.tenant_id,))
         cursor.execute(

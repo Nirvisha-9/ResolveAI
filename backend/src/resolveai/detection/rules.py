@@ -13,6 +13,7 @@ from statistics import median
 from pydantic import BaseModel, ConfigDict
 
 from resolveai.connectors.contracts import FreshnessRow, MetricPoint
+from resolveai.detection.quality import DayQuality
 from resolveai.tenants import Freshness, Metric, Threshold
 
 MIN_BASELINE_POINTS = 3
@@ -27,6 +28,7 @@ class AlertKind(StrEnum):
     data_freshness = "data_freshness"
     metric_no_data = "metric_no_data"
     metric_deviation = "metric_deviation"
+    data_quality = "data_quality"
 
 
 class Finding(BaseModel):
@@ -143,3 +145,34 @@ def check_metric(
             )
         )
     return findings, skipped
+
+
+def check_quality(rows: list[DayQuality]) -> list[Finding]:
+    """One warning per day on which reporting does not match what the source sent.
+
+    Always a warning: it catches problems too small to move a metric, and a
+    metric alert supplies the critical severity when the effect is large.
+    """
+    findings = []
+    for row in rows:
+        if row.reconciles:
+            continue
+        counts = (
+            (row.unloaded_rows, "not loaded"),
+            (row.duplicate_rows, "duplicated"),
+            (row.missing_required, "missing a required value"),
+        )
+        detail = ", ".join(f"{count} {label}" for count, label in counts if count)
+        findings.append(
+            Finding(
+                check_id="quality",
+                kind=AlertKind.data_quality,
+                severity=Severity.warning,
+                subject=row.day.isoformat(),
+                subject_day=row.day,
+                observed=row.unloaded_rows + row.duplicate_rows + row.missing_required,
+                expected=0,
+                message=f"Rows for {row.day} do not match the source: {detail}.",
+            )
+        )
+    return findings

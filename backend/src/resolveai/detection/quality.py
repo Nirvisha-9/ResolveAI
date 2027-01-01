@@ -1,8 +1,8 @@
 """Data-quality facts for a range of days.
 
-These are evidence, not alerts and not a diagnosis. In Phase 2 the agent reads
-them through a tool; in Phase 5 the rules-only baseline reads the same facts, so
-the comparison between the two is fair.
+These are facts, not a diagnosis. Detection raises a warning when a day does
+not reconcile, and the agent reads the same facts through a tool. In Phase 5
+the rules-only baseline will read them too, so the comparison is fair.
 """
 
 from datetime import date, datetime

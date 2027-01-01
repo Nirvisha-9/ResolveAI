@@ -6,9 +6,9 @@ from datetime import timedelta
 import pytest
 from conftest import AS_OF
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session
 
 from resolveai.connectors.postgres import TenantConnector
+from resolveai.db import tenant_session
 from resolveai.detection.quality import inspect_quality
 from resolveai.detection.service import detect, store_alerts
 from resolveai.models import Alert
@@ -78,13 +78,21 @@ def test_duplicates_do_not_move_a_ratio(load_scenario):
     """Why FleetCo needs a volume metric beside its completion rate."""
     load_scenario("fleetco", Scenario.duplicate_rows)
     result, _ = run("fleetco")
-    assert {f.check_id for f in result.findings} == {"metric:dispatched_count"}
+    assert {f.check_id for f in result.findings} == {"metric:dispatched_count", "quality"}
 
 
 def test_missing_partition_is_caught_while_freshness_looks_fine(load_scenario):
     load_scenario("retailco", Scenario.missing_partition)
     result, _ = run("retailco")
-    assert [f.kind for f in result.findings] == ["metric_no_data"]
+    assert [f.kind for f in result.findings] == ["metric_no_data", "data_quality"]
+
+
+@pytest.mark.parametrize("tenant_id", TENANTS)
+def test_small_duplicates_raise_a_quality_warning_that_metrics_miss(load_scenario, tenant_id):
+    """The gap measured in Phase 1: 5% duplicates never moved a metric."""
+    load_scenario(tenant_id, Scenario.duplicate_rows, severity=0.05)
+    result, _ = run(tenant_id)
+    assert [(f.kind, f.severity) for f in result.findings] == [("data_quality", "warning")]
 
 
 @pytest.mark.parametrize("tenant_id", TENANTS)
@@ -104,12 +112,12 @@ def test_storing_twice_updates_instead_of_duplicating(load_scenario):
     result, _ = run("retailco")
     engine = create_engine(os.environ["DATABASE_URL"])
     for _attempt in range(2):
-        with Session(engine) as session, session.begin():
+        with tenant_session(engine, "retailco") as session:
             store_alerts(session, result)
-    with Session(engine) as session:
+    with tenant_session(engine, "retailco") as session:
         alerts = session.scalars(select(Alert).where(Alert.tenant_id == "retailco")).all()
     engine.dispose()
-    assert len(alerts) == len(result.findings) == 2
+    assert len(alerts) == len(result.findings) == 3  # freshness, metric, quality
     assert {a.times_seen for a in alerts} == {2}
 
 

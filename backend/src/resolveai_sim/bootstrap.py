@@ -8,6 +8,7 @@ from alembic.config import Config
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
+from resolveai.agent.checkpoints import create_checkpoint_tables
 from resolveai.settings import REPO_ROOT, require_env
 from resolveai_sim.worlds import WORLDS
 
@@ -57,3 +58,4 @@ def setup() -> None:
         for tenant_id in WORLDS:
             create_tenant_schema(cursor, tenant_id)
     command.upgrade(Config(REPO_ROOT / "backend" / "alembic.ini"), "head")
+    create_checkpoint_tables(plain_url(require_env("OWNER_DATABASE_URL")))
